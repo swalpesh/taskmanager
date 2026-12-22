@@ -1,0 +1,17 @@
+# Dependencies and builds
+node_modules/
+dist/
+coverage/
+
+# Terraform: never commit state, variables or provider caches
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Local secrets and OS files
+.env
+.env.*
+.DS_Store

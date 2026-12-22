@@ -1,0 +1,20 @@
+{
+  "name": "taskmanager-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "REST API for the task manager (Node.js + Express)",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  }
+}

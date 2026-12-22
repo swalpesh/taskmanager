@@ -1,0 +1,18 @@
+# Run the whole app locally with the same images that go to EKS:
+#   docker compose up --build    then open http://localhost:3000
+services:
+  taskmanager-api:
+    build: ./backend
+    environment:
+      APP_ENV: local
+    ports:
+      - "4000:4000"
+
+  taskmanager-web:
+    build: ./frontend
+    environment:
+      API_URL: http://taskmanager-api:4000
+    depends_on:
+      - taskmanager-api
+    ports:
+      - "3000:8080"
