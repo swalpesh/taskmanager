@@ -1,0 +1,7 @@
+# Prod is public: EKS creates an AWS load balancer for this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskmanager-web
+spec:
+  type: LoadBalancer
