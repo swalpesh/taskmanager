@@ -1,0 +1,152 @@
+name: Deploy
+
+# Branch flow:
+#   feature/*  -> pull request into dev       (CI only)
+#   dev        -> deploys to the Dev namespace
+#   release/*  -> deploys to the Test namespace
+#   main       -> deploys to Prod, after a reviewer approves in GitHub
+on:
+  push:
+    branches: [dev, "release/**", main]
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  CLUSTER_NAME: taskmanager
+
+jobs:
+  setup:
+    name: Pick environment
+    runs-on: ubuntu-24.04
+    outputs:
+      environment: ${{ steps.pick.outputs.environment }}
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - id: pick
+        run: |
+          case "$GITHUB_REF_NAME" in
+            dev)       environment=dev ;;
+            release/*) environment=test ;;
+            main)      environment=prod ;;
+            *) echo "No environment for branch $GITHUB_REF_NAME"; exit 1 ;;
+          esac
+          echo "environment=$environment" >> "$GITHUB_OUTPUT"
+          echo "tag=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "Branch $GITHUB_REF_NAME deploys to: $environment"
+
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  build:
+    name: Build and push images
+    needs: [setup, ci]
+    # Native ARM64 runner: the EKS nodes are Graviton, so images are arm64.
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      id-token: write # lets the job request a GitHub OIDC token for AWS
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to AWS (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push (skips an image that already exists for this commit)
+        env:
+          REGISTRY: ${{ vars.ECR_REGISTRY }}
+          TAG: ${{ needs.setup.outputs.tag }}
+        run: |
+          for app in api web; do
+            repo="taskmanager-$app"
+            dir=$([ "$app" = api ] && echo backend || echo frontend)
+            if aws ecr describe-images --repository-name "$repo" --image-ids imageTag="$TAG" > /dev/null 2>&1; then
+              echo "$repo:$TAG already in ECR, skipping"
+              continue
+            fi
+            docker build --build-arg APP_VERSION="$TAG" -t "$REGISTRY/$repo:$TAG" "$dir"
+            docker push "$REGISTRY/$repo:$TAG"
+          done
+
+  deploy:
+    name: Deploy to ${{ needs.setup.outputs.environment }}
+    needs: [setup, build]
+    runs-on: ubuntu-24.04
+    # The GitHub environment holds this environment's AWS role, and for prod it
+    # requires a reviewer's approval before this job starts.
+    environment: ${{ needs.setup.outputs.environment }}
+    concurrency:
+      group: deploy-${{ needs.setup.outputs.environment }}
+      cancel-in-progress: false # never stop a deploy half-way
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NAMESPACE: ${{ needs.setup.outputs.environment }}
+      REGISTRY: ${{ vars.ECR_REGISTRY }}
+      TAG: ${{ needs.setup.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to AWS as this environment's deploy role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Connect kubectl to EKS
+        run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Point the manifests at this commit's images
+        working-directory: k8s/overlays/${{ needs.setup.outputs.environment }}
+        run: |
+          kustomize edit set image \
+            "taskmanager-api=$REGISTRY/taskmanager-api:$TAG" \
+            "taskmanager-web=$REGISTRY/taskmanager-web:$TAG"
+          kustomize build . | grep "image:"
+
+      - name: Apply
+        run: kubectl apply -k "k8s/overlays/$NAMESPACE"
+
+      - name: Wait for the rollout
+        run: |
+          kubectl -n "$NAMESPACE" rollout status deployment/taskmanager-api --timeout=180s
+          kubectl -n "$NAMESPACE" rollout status deployment/taskmanager-web --timeout=180s
+
+      - name: Smoke test (inside the cluster, through the web app's nginx)
+        run: |
+          out=$(kubectl -n "$NAMESPACE" run "smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --rm -i --restart=Never --quiet --image=curlimages/curl:8.11.1 --command -- \
+            sh -c 'curl -fsS http://taskmanager-web/healthz && curl -fsS http://taskmanager-web/api/info')
+          echo "$out"
+          echo "$out" | grep -q "\"environment\":\"$NAMESPACE\""
+          echo "$out" | grep -q "$TAG"
+          echo "Smoke test passed: $NAMESPACE is running $TAG"
+
+      - name: Show the public URL (prod)
+        if: env.NAMESPACE == 'prod'
+        run: |
+          host=$(kubectl -n prod get service taskmanager-web -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          echo "Prod URL: http://$host" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  notify:
+    name: Slack
+    needs: [setup, ci, build, deploy]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/slack-notify
+        with:
+          webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
+          status: ${{ contains(needs.*.result, 'failure') && 'failure' || (contains(needs.*.result, 'cancelled') && 'cancelled' || 'success') }}
+          title: Deploy to ${{ needs.setup.outputs.environment || 'unknown' }}

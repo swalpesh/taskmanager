@@ -1,9 +1,15 @@
 name: CI
 
+# Runs on every pull request and on pushes to feature branches.
+# The deploy workflow also calls it, so nothing is deployed without passing CI.
 on:
   pull_request:
   push:
-    branches: ["feature/**", dev, "release/**", main]
+    branches: ["feature/**"]
+  workflow_call:
+    secrets:
+      SLACK_WEBHOOK_URL:
+        required: false
 
 permissions:
   contents: read
@@ -50,6 +56,18 @@ jobs:
       - run: docker build -t taskmanager-api:ci backend
       - run: docker build -t taskmanager-web:ci frontend
 
+  manifests:
+    name: Kubernetes manifests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render every environment (fails on any kustomize error)
+        run: |
+          for env in dev test prod; do
+            echo "== $env"
+            kubectl kustomize "k8s/overlays/$env" > "/tmp/$env.yaml"
+            grep -c "^kind:" "/tmp/$env.yaml"
+          done
 
   terraform:
     name: Terraform fmt and validate
@@ -66,16 +84,18 @@ jobs:
             terraform -chdir="$dir" init -backend=false -input=false
             terraform -chdir="$dir" validate
           done
-  
-  manifests:
-    name: Kubernetes manifests
+
+  notify:
+    name: Slack
+    needs: [backend, frontend, docker, manifests, terraform]
+    # Report failures of standalone CI runs. When Deploy calls this workflow,
+    # github.workflow is "Deploy", and Deploy sends its own message instead.
+    if: failure() && github.workflow == 'CI'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Render every environment (fails on any kustomize error)
-        run: |
-          for env in dev test prod; do
-            echo "== $env"
-            kubectl kustomize "k8s/overlays/$env" > "/tmp/$env.yaml"
-            grep -c "^kind:" "/tmp/$env.yaml"
-          done
+      - uses: ./.github/actions/slack-notify
+        with:
+          webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
+          status: failure
+          title: CI
