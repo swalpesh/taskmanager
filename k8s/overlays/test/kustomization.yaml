@@ -1,0 +1,2 @@
+sed 's/dev/test/g' k8s/overlays/dev/kustomization.yaml > k8s/overlays/test/kustomization.yaml
+grep -n test k8s/overlays/test/kustomization.yaml   # 3 lines

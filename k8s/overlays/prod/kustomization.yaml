@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prod
+resources:
+  - ../../base
+  - pdb.yaml
+labels:
+  - pairs:
+      environment: prod
+configMapGenerator:
+  - name: app-config
+    literals:
+      - APP_ENV=prod
+# The pipeline sets these to the ECR image for the commit being deployed:
+#   kustomize edit set image taskmanager-api=<registry>/taskmanager-api:<sha>
+images:
+  - name: taskmanager-api
+    newName: taskmanager-api
+    newTag: latest
+  - name: taskmanager-web
+    newName: taskmanager-web
+    newTag: latest
+# Prod differences: two copies of each app, a disruption budget, and a
+# public load balancer in front of the web app.
+replicas:
+  - name: taskmanager-api
+    count: 2
+  - name: taskmanager-web
+    count: 2
+patches:
+  - path: web-service-lb.yaml

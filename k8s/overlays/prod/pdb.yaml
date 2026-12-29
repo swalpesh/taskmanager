@@ -1,0 +1,20 @@
+# During node maintenance, Kubernetes must keep at least one pod of each app running.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: taskmanager-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: taskmanager-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: taskmanager-web
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: taskmanager-web

@@ -1,0 +1,9 @@
+# Shared by all three environments. Each overlay changes only what differs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: taskmanager
+resources:
+  - api.yaml
+  - web.yaml

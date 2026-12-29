@@ -1,0 +1,27 @@
+# Create the three environment namespaces once, as cluster admin:
+#   kubectl apply -f k8s/namespaces.yaml
+# The pipeline's deploy roles can only work inside their own namespace,
+# so they cannot create namespaces themselves.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dev
+  labels:
+    app.kubernetes.io/part-of: taskmanager
+    environment: dev
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: test
+  labels:
+    app.kubernetes.io/part-of: taskmanager
+    environment: test
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prod
+  labels:
+    app.kubernetes.io/part-of: taskmanager
+    environment: prod
