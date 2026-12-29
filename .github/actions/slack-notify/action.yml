@@ -1,0 +1,43 @@
+name: Slack notify
+description: Post a pipeline result to Slack through an incoming webhook. Does nothing if no webhook is set.
+
+inputs:
+  webhook-url:
+    description: Slack incoming webhook URL (pass a secret)
+    required: false
+    default: ""
+  status:
+    description: success, failure or cancelled
+    required: true
+  title:
+    description: Short description, e.g. "Deploy to prod"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Post to Slack
+      shell: bash
+      env:
+        WEBHOOK: ${{ inputs.webhook-url }}
+        STATUS: ${{ inputs.status }}
+        TITLE: ${{ inputs.title }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        COMMIT: ${{ github.sha }}
+        BRANCH: ${{ github.ref_name }}
+        ACTOR: ${{ github.actor }}
+      run: |
+        if [ -z "$WEBHOOK" ]; then
+          echo "SLACK_WEBHOOK_URL is not set, skipping the Slack message."
+          exit 0
+        fi
+        case "$STATUS" in
+          success)   icon=":white_check_mark:"; color="#2eb67d" ;;
+          cancelled) icon=":warning:";          color="#ecb22e" ;;
+          *)         icon=":x:";                color="#e01e5a" ;;
+        esac
+        text="$icon *$TITLE: $STATUS*\nBranch \`$BRANCH\` · commit \`${COMMIT:0:7}\` · by $ACTOR\n<$RUN_URL|View the run>"
+        payload=$(jq -n --arg text "$text" --arg color "$color" \
+          '{attachments: [{color: $color, text: ($text | gsub("\\\\n"; "\n")), mrkdwn_in: ["text"]}]}')
+        curl -fsS -X POST -H 'Content-Type: application/json' --data "$payload" "$WEBHOOK" > /dev/null
+        echo "Posted to Slack: $TITLE $STATUS"
