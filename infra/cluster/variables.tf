@@ -27,3 +27,24 @@ variable "vpc_cidr" {
   type        = string
   default     = "10.2.0.0/16"
 }
+
+variable "github_repo" {
+  description = "GitHub repository allowed to deploy, as owner/name"
+  type        = string
+}
+
+variable "github_repo_with_ids" {
+  description = <<-EOT
+    The same repository in GitHub's ID-based OIDC format, owner@OWNER_ID/name@REPO_ID.
+    Leave empty at first; fill it in if deploys fail with "Not authorized to
+    perform sts:AssumeRoleWithWebIdentity".
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create GitHub's OIDC provider. Set false if this AWS account already has one."
+  type        = bool
+  default     = true
+}
