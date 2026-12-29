@@ -10,3 +10,12 @@ output "kubeconfig_command" {
 output "ecr_registry" {
   value = "${local.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com"
 }
+
+output "ecr_push_role_arn" {
+  value = aws_iam_role.ecr_push.arn
+}
+
+output "deploy_role_arns" {
+  description = "One role per GitHub environment (dev, test, prod)"
+  value       = { for env, role in aws_iam_role.deploy : env => role.arn }
+}
