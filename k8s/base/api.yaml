@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskmanager-api
+  labels:
+    app: taskmanager-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: taskmanager-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # keep the old pod until the new one is ready
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: taskmanager-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # the "node" user in the image
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: taskmanager-api # replaced with the ECR image by the pipeline
+          ports:
+            - name: http
+              containerPort: 4000
+          env:
+            - name: APP_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: APP_ENV
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 192Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskmanager-api
+  labels:
+    app: taskmanager-api
+spec:
+  selector:
+    app: taskmanager-api
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http
